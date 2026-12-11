@@ -459,8 +459,7 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
 
-    await bot.delete_webhook(drop_pending_updates=True)
-    asyncio.create_task(check_low_stock_loop(
+    await bot.delete_webhook(drop_asyncio.create_task(check_low_stock_loop())
     await dp.start_polling(bot)
 
 
