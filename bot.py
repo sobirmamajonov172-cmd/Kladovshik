@@ -2,7 +2,7 @@ import asyncio
 import logging
 import sqlite3
 import time
-
+from keep_alive import keep_alive
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import Command, CommandStart
