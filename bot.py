@@ -412,54 +412,25 @@ async def contact_send(m: Message, state: FSMContext, bot: Bot):
             ok = True
         except Exception:
             logger.exception("Не удалось переслать сообщение админу %s", rid)
-    await m.answer("Отправлено ✅ Ответ придёт в этот чат." if ok else "Ошибка отправки.", reply_markup=MENU)
-
-
-@router.message(F.reply_to_message, F.from_user.id.in_(config.RESPONSIBLE))
-async def responsible_reply(m: Message, bot: Bot):
-    row = db.execute(
-        "SELECT user_id FROM relay WHERE chat_id=? AND msg_id=?",
-        (m.chat.id, m.reply_to_message.message_id),
-    ).fetchone()
-    if not row:
-        return
-    await bot.send_message(row[0], "💬 Ответ ответственного:")
-    await m.copy_to(row[0])
-    await m.answer("Доставлено ✅")
-
-
-# ----- Фоновый планировщик остатков -----
-async def check_low_stock_loop(bot: Bot):
-    while True:
-        try:
-            await asyncio.sleep(config.CHECK_INTERVAL_SECONDS)
-            items = await ms.stock()
-            low_items = [i for i in items if i["stock"] <= config.LOW_STOCK_THRESHOLD]
-            if not low_items:
-                continue
-
-            summary = "\n".join(line(i) for i in low_items[:100])
-            text = f"🚨 <b>Автопроверка! Низкий остаток товаров (≤ {config.LOW_STOCK_THRESHOLD}):</b>\n\n{summary}"
-            if len(low_items) > 100:
-                text += f"\n\nПоказано 100 из {len(low_items)} товаров."
-
-            for rid in config.RESPONSIBLE:
-                try:
-                    await bot.send_message(rid, text)
-                except Exception:
-                    logger.exception("Не удалось отправить отчёт админу %s", rid)
-        except Exception:
-            logger.exception("Ошибка планировщика остатков")
-            await asyncio.sleep(60)
-
-
+    await m.answer("Отправлено ✅ Ответ придёт в этот чат." if ok else "Ошибка отправки.", reply_markup=
 # ----- Точка входа -----
+from keep_alive import keep_alive
+
 async def main():
-    bot = Bot(config.BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
+    bot = Bot(
+        config.BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode="HTML")
+    )
+
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
 
-    await bot.delete_webhook(drop_asyncio.create_task(check_low_stock_loop())
+    await bot.delete_webhook(drop_pending_updates=True)
+
+    await keep_alive()
+
+    asyncio.create_task(check_low_stock_loop(bot))
+
     await dp.start_polling(bot)
 
 
@@ -468,3 +439,4 @@ if __name__ == "__main__":
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
         logger.info("Бот остановлен.")
+
