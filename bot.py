@@ -460,7 +460,7 @@ async def main():
     dp.include_router(router)
 
     await bot.delete_webhook(drop_pending_updates=True)
-    asyncio.create_task(check_low_stock_loop(bot))
+    asyncio.create_task(check_low_stock_loop(
     await dp.start_polling(bot)
 
 
