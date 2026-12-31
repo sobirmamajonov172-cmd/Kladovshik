@@ -54,6 +54,7 @@ async def send_lines(send, heading, lines, **kwargs):
         row=str(row)[:3000]
         if len(text)+len(row)>3500:
             await send(text, parse_mode=None, **kwargs)
+            await asyncio.sleep(0.4)
             text=''
         text += '\n'+row
     if text: await send(text, parse_mode=None, **kwargs)
@@ -80,7 +81,7 @@ class Access(BaseMiddleware):
         if allowed(event.from_user.id) or (isinstance(event,Message) and (event.text or '').split(' ')[0].split('@')[0] in ('/start','/id')):
             return await handler(event,data)
         if isinstance(event,CallbackQuery): await event.answer('Нет доступа',show_alert=True)
-        else: await event.answer('Нет доступа')
+        elif event.chat.type=='private': await event.answer('Нет доступа')
 router.message.outer_middleware(Access()); router.callback_query.outer_middleware(Access())
 @router.message(CommandStart())
 async def start(m:Message,state:FSMContext):
@@ -194,11 +195,18 @@ async def contact_send(m:Message,state:FSMContext,bot:Bot):
             db.commit(); ok=True
         except Exception: logger.exception('Ошибка пересылки')
     await m.answer('Отправлено ✅ Ответ придёт в этот чат.' if ok else 'Ошибка отправки.',reply_markup=MENU)
+@router.callback_query()
+async def stale_button(c:CallbackQuery):
+    await c.answer('Кнопка устарела, начните заново из меню.',show_alert=True)
 async def check_low_stock_loop(bot):
+    notified=set()  # товары, о которых уже сообщили: повторно не пишем, пока остаток не восстановится
     while True:
         await asyncio.sleep(config.CHECK_INTERVAL_SECONDS)
         try:
-            items=[i for i in await ms.stock() if i['stock']<=config.LOW_STOCK_THRESHOLD]
+            low=[i for i in await ms.stock() if float(i['stock'])<=config.LOW_STOCK_THRESHOLD]
+            keys={(i['name'],i['code']) for i in low}
+            items=[i for i in low if (i['name'],i['code']) not in notified]
+            notified=keys
             if not items: continue
             for rid in config.RESPONSIBLE:
                 try: await send_lines(lambda text,**kw:bot.send_message(rid,text,**kw),'🚨 Низкий остаток товаров',map(line,items[:100]))
@@ -211,17 +219,18 @@ async def keep_alive():
     app.router.add_get("/", health)
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000"))).start()
+    await web.TCPSite(runner, "0.0.0.0", int(config.PORT)).start()
     logger.info("HTTP server started")
     return runner
 
 async def main():
     bot=Bot(config.BOT_TOKEN,default=DefaultBotProperties(parse_mode='HTML')); dp=Dispatcher(storage=MemoryStorage()); dp.include_router(router)
-    runner=await keep_alive(); task=None
+    runner=await keep_alive() if config.PORT else None; task=None
     try:
         await bot.delete_webhook(drop_pending_updates=False); task=asyncio.create_task(check_low_stock_loop(bot)); await dp.start_polling(bot)
     finally:
         if task:
             task.cancel(); await asyncio.gather(task,return_exceptions=True)
-        await runner.cleanup(); await bot.session.close(); db.close()
+        if runner: await runner.cleanup()
+        await bot.session.close(); db.close()
 if __name__=='__main__': asyncio.run(main())
